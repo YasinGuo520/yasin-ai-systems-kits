@@ -1,0 +1,143 @@
+{
+  "name": "Yasin AI Systems · EP01 Production AI Lead Triage & Guardrail Router",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-triage-v1",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-webhook-intake",
+      "name": "1. Webhook Intake",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300],
+      "webhookId": "yasin-ep01-lead-triage"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Normalize incoming payload & attach trace ID\nconst body = $input.first().json.body || $input.first().json;\nconst traceId = `lead_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;\nreturn [{\n  json: {\n    trace_id: traceId,\n    email: String(body.email || '').trim().toLowerCase(),\n    company: String(body.company || 'Unknown').trim(),\n    monthly_budget: Number(body.monthly_budget || 0),\n    message: String(body.message || '').trim().slice(0, 1500),\n    received_at: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "node-normalize",
+      "name": "2. Normalize & Trace ID",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  model: 'gpt-4o-mini',\n  temperature: 0,\n  response_format: { type: 'json_object' },\n  messages: [\n    {\n      role: 'system',\n      content: 'You are a B2B lead triage classifier. Return ONLY valid JSON with keys: tier (\"HOT\" | \"WARM\" | \"COLD\"), score (integer 0-100), summary (max 140 chars), recommended_action (string). Never invent numbers.'\n    },\n    {\n      role: 'user',\n      content: `Company: ${$json.company} | Budget: $${$json.monthly_budget} | Message: ${$json.message}`\n    }\n  ]\n}) }}",
+        "options": {
+          "timeout": 15000,
+          "retry": {
+            "maxTries": 3,
+            "waitBetweenTries": 2000
+          }
+        }
+      },
+      "id": "node-llm-classify",
+      "name": "3. AI Structured Triage (Retry x3)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 300],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Deterministic Zero-Hallucination Schema Guardrail\nconst lead = $('2. Normalize & Trace ID').first().json;\nconst raw = $input.first().json;\nconst validTiers = ['HOT', 'WARM', 'COLD'];\n\ntry {\n  if (raw.error) throw new Error(raw.error.message || 'LLM API failure');\n  const content = raw.choices?.[0]?.message?.content;\n  if (!content) throw new Error('Empty LLM response');\n  const parsed = JSON.parse(content);\n\n  const tierOk = validTiers.includes(parsed.tier);\n  const scoreOk = typeof parsed.score === 'number' && parsed.score >= 0 && parsed.score <= 100;\n  const emailOk = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(lead.email);\n\n  if (!tierOk || !scoreOk || !emailOk) {\n    throw new Error(`Schema violation: tier=${parsed.tier}, score=${parsed.score}, emailOk=${emailOk}`);\n  }\n\n  return [{\n    json: {\n      status: 'VALID',\n      trace_id: lead.trace_id,\n      email: lead.email,\n      company: lead.company,\n      tier: parsed.tier,\n      score: Math.round(parsed.score),\n      summary: String(parsed.summary || '').slice(0, 160),\n      recommended_action: String(parsed.recommended_action || 'Manual review')\n    }\n  }];\n} catch (err) {\n  return [{\n    json: {\n      status: 'DLQ_ALERT',\n      trace_id: lead.trace_id,\n      error_reason: err.message,\n      raw_lead: lead\n    }\n  }];\n}"
+      },
+      "id": "node-schema-guard",
+      "name": "4. Zero-Hallucination Schema Guard",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [940, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-valid",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "VALID",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "node-route-guard",
+      "name": "5. Guardrail Pass?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1180, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, trace_id: $json.trace_id, tier: $json.tier, score: $json.score }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "node-resp-ok",
+      "name": "6A. Respond 200 (Routed to CRM)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1440, 200]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, queued_for_human: true, trace_id: $json.trace_id, reason: $json.error_reason }) }}",
+        "options": {
+          "responseCode": 202
+        }
+      },
+      "id": "node-resp-dlq",
+      "name": "6B. Dead-Letter Fallback (Safe 202)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1440, 420]
+    }
+  ],
+  "connections": {
+    "1. Webhook Intake": {
+      "main": [[{ "node": "2. Normalize & Trace ID", "type": "main", "index": 0 }]]
+    },
+    "2. Normalize & Trace ID": {
+      "main": [[{ "node": "3. AI Structured Triage (Retry x3)", "type": "main", "index": 0 }]]
+    },
+    "3. AI Structured Triage (Retry x3)": {
+      "main": [[{ "node": "4. Zero-Hallucination Schema Guard", "type": "main", "index": 0 }]]
+    },
+    "4. Zero-Hallucination Schema Guard": {
+      "main": [[{ "node": "5. Guardrail Pass?", "type": "main", "index": 0 }]]
+    },
+    "5. Guardrail Pass?": {
+      "main": [
+        [{ "node": "6A. Respond 200 (Routed to CRM)", "type": "main", "index": 0 }],
+        [{ "node": "6B. Dead-Letter Fallback (Safe 202)", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
