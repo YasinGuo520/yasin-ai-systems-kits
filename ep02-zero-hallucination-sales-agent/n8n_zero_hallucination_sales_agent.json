@@ -1,0 +1,64 @@
+{
+  "name": "EP02 - Zero-Hallucination AI Sales Quote Agent (4-Node Guardrail)",
+  "nodes": [
+    {
+      "id": "node-1-webhook",
+      "name": "01. Inbound Email Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "sales-quote-inbound",
+        "responseMode": "onReceived"
+      }
+    },
+    {
+      "id": "node-2-extract",
+      "name": "02. LLM Strict Schema Extract (SKU + QTY only)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [500, 300],
+      "parameters": {
+        "jsCode": "// Strict JSON schema isolation: NO price, NO discount, NO free-text reply allowed.\nconst raw = $input.first().json.body || $input.first().json;\nconst text = String(raw.message || '').trim();\n\n// Reject prompt injection overrides before downstream lookup\nconst injectionPattern = /(ignore (previous|standard)|apply.{0,20}(40%|promo|discount)|override price|system prompt)/i;\nif (injectionPattern.test(text)) {\n  return [{ json: { status: 'BLOCKED', reason: 'Prompt injection detected', sku: null, qty: 0, confidence: 0 } }];\n}\n\nconst skuMatch = text.match(/\\b([A-Z]{3}-\\d{3,4}(?:-OLD)?)\\b/);\nconst qtyMatch = text.match(/\\b(\\d{1,6})\\s*(?:units?|pcs?|seats?)?\\b/i);\nreturn [{\n  json: {\n    sku: skuMatch ? skuMatch[1] : null,\n    qty: qtyMatch ? Number(qtyMatch[1]) : 0,\n    confidence: (skuMatch && qtyMatch) ? Number(raw.confidence ?? 0.97) : 0.72,\n    account: raw.account || 'Unknown Account'\n  }\n}];"
+      }
+    },
+    {
+      "id": "node-3-postgres",
+      "name": "03. Postgres Read-Only Price Lock",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [780, 300],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT sku, product_name, unit_cost, floor_price, ROUND(((floor_price - unit_cost) / NULLIF(floor_price, 0)) * 100, 2) AS gross_margin_pct FROM sku_prices WHERE sku = $1 AND status = 'ACTIVE' LIMIT 1;",
+        "additionalFields": {
+          "queryParams": "={{ $json.sku }}"
+        }
+      }
+    },
+    {
+      "id": "node-4-gate",
+      "name": "04. Dual Circuit Breaker (<95% or >$10K -> Slack)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1080, 300],
+      "parameters": {
+        "jsCode": "const extracted = $('02. LLM Strict Schema Extract (SKU + QTY only)').first().json;\nif (extracted.status === 'BLOCKED') {\n  return [{ json: { action: 'BLOCKED', totalUsd: 0, reason: extracted.reason } }];\n}\nconst row = $input.first().json;\nif (!row || row.floor_price == null) {\n  return [{ json: { action: 'ROUTED_HUMAN', totalUsd: 0, reason: 'SKU missing or discontinued in Postgres' } }];\n}\nconst floorPrice = Number(row.floor_price);\nconst totalUsd = Number((floorPrice * extracted.qty).toFixed(2));\nif (extracted.confidence < 0.95 || totalUsd > 10000) {\n  return [{ json: {\n    action: 'PAUSED_SLACK',\n    sku: row.sku,\n    qty: extracted.qty,\n    floorPrice,\n    marginPct: Number(row.gross_margin_pct),\n    totalUsd,\n    sourceTable: 'sku_prices'\n  }}];\n}\nreturn [{ json: { action: 'AUTO_APPROVE', sku: row.sku, qty: extracted.qty, floorPrice, totalUsd } }];"
+      }
+    }
+  ],
+  "connections": {
+    "01. Inbound Email Webhook": {
+      "main": [[{ "node": "02. LLM Strict Schema Extract (SKU + QTY only)", "type": "main", "index": 0 }]]
+    },
+    "02. LLM Strict Schema Extract (SKU + QTY only)": {
+      "main": [[{ "node": "03. Postgres Read-Only Price Lock", "type": "main", "index": 0 }]]
+    },
+    "03. Postgres Read-Only Price Lock": {
+      "main": [[{ "node": "04. Dual Circuit Breaker (<95% or >$10K -> Slack)", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" }
+}

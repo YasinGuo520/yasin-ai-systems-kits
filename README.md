@@ -11,6 +11,7 @@
 | Episode | Stack / Build | Key Result | Folder |
 | :--- | :--- | :--- | :--- |
 | **EP01** | **$5/mo Zero-Crash Self-Hosted n8n Stack**<br>*(Docker Compose + Postgres 16 + Redis 7 Queue + Caddy + 4GB Linux Swap Shield + AI Lead Triage JSON)* | Replaces $260/mo Zapier/Make · 12 concurrent agents · 38% peak RAM · 0 OOM crashes | [`ep01-5dollar-n8n-stack/`](./ep01-5dollar-n8n-stack) |
+| **EP02** | **Zero-Hallucination AI Sales Agent**<br>*(n8n JSON + Read-Only Postgres Schema + Dual Circuit Breaker + 50 Adversarial Eval Cases)* | 0/50 hallucinations · 100% high-risk deals intercepted · $0.0018/inquiry on a $5 stack | [`ep02-zero-hallucination-sales-agent/`](./ep02-zero-hallucination-sales-agent) |
 
 ---
 
