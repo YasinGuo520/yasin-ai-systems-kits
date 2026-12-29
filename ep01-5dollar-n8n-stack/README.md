@@ -21,4 +21,4 @@ nano .env
 docker compose -f docker-compose.prod.yml up -d
 ```
 
-Follow more production AI systems builds on X: https://x.com/YasinGuoz2
+Follow more production AI systems builds on X: https://x.com/YasinAISystems

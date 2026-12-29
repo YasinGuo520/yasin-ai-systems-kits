@@ -1,6 +1,6 @@
 # ⚡ Yasin AI Systems — Production AI Automation Kits
 
-> Zero-fluff, battle-tested self-hosted AI automation stacks, Docker Compose templates, Linux guardrails, and production n8n workflows from the **Yasin AI Systems** YouTube channel & X ([@YasinGuoz2](https://x.com/YasinGuoz2)).
+> Zero-fluff, battle-tested self-hosted AI automation stacks, Docker Compose templates, Linux guardrails, and production n8n workflows from the **Yasin AI Systems** YouTube channel & X ([@YasinAISystems](https://x.com/YasinAISystems)).
 
 ⭐ **If these production kits save you hundreds of dollars in SaaS rent, drop a Star on this repo so you get every new episode drop!**
 
@@ -33,5 +33,5 @@ docker compose -f docker-compose.prod.yml up -d
 ---
 
 ## 📲 Follow the Builds
-- **X / Twitter**: [@YasinGuoz2](https://x.com/YasinGuoz2)
+- **X / Twitter**: [@YasinAISystems](https://x.com/YasinAISystems)
 - **License**: MIT — fork it, deploy it, and ship to production.
